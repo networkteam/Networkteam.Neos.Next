@@ -16,6 +16,18 @@ class SitesConfiguration
      */
     protected $sitesConfiguration;
 
+    /**
+     * All site node names with an explicit configuration, falling back to "_default" if there is none
+     *
+     * @return string[]
+     */
+    public function getConfiguredSiteNodeNames(): array
+    {
+        $siteNodeNames = array_keys(array_diff_key($this->sitesConfiguration, ['_default' => null]));
+
+        return $siteNodeNames !== [] ? $siteNodeNames : ['_default'];
+    }
+
     public function getSiteConfiguration(string $siteNodeName): SiteConfiguration
     {
         if (!isset($this->sitesConfiguration['_default'])) {

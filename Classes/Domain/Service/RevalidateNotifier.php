@@ -11,7 +11,9 @@ use Neos\ContentRepository\Domain\Model\Workspace;
 use Neos\Flow\Mvc\Routing\Dto\ResolveResult;
 use Neos\Flow\Mvc\Routing\Dto\RouteParameters;
 use Neos\Flow\ObjectManagement\ObjectManagerInterface;
+use Neos\Media\Domain\Model\AssetInterface;
 use Networkteam\Neos\Next\ContentRepository\NodesHelper;
+use Networkteam\Neos\Next\Domain\Dto\SiteConfiguration;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -58,6 +60,11 @@ class RevalidateNotifier
      */
     protected $removedDocumentsRoutePaths = [];
 
+    /**
+     * @var bool
+     */
+    protected $assetsWereUpdated = false;
+
     public function __construct()
     {
         $this->client = new Client();
@@ -75,6 +82,13 @@ class RevalidateNotifier
     public function nodeWasPublished(NodeInterface $node, Workspace $targetWorkspace = null): void
     {
 
+    }
+
+    public function assetWasUpdated(AssetInterface $asset): void
+    {
+        $this->systemLogger->debug('Handling assetWasUpdated for asset ' . $asset->getTitle());
+
+        $this->assetsWereUpdated = true;
     }
 
     private function addNodeToRevalidate(NodeInterface $node): void
@@ -114,6 +128,12 @@ class RevalidateNotifier
      */
     private function commit(): void
     {
+        if ($this->assetsWereUpdated) {
+            // Assets could be embedded in any Node and changed without any changes to the node, so we have to
+            // revalidate all Documents.
+            $this->revalidateAllDocuments();
+        }
+
         if (count($this->documentNodesToRevalidate) === 0) {
             return;
         }
@@ -142,6 +162,34 @@ class RevalidateNotifier
             'url' => $siteConfiguration->revalidateUrl,
         ]);
 
+        $this->postRevalidateRequest($siteConfiguration, $nodeInfos);
+
+        foreach ($siteConfiguration->extraRevalidateSites as $siteNodeName) {
+            $siteConfiguration = $this->sitesConfiguration->getSiteConfiguration($siteNodeName);
+
+            $this->systemLogger->debug('Additionally notifying revalidate API of site ' . $siteNodeName, [
+                'url' => $siteConfiguration->revalidateUrl,
+            ]);
+
+            $this->postRevalidateRequest($siteConfiguration, []);
+        }
+    }
+
+    private function revalidateAllDocuments(): void
+    {
+        foreach ($this->sitesConfiguration->getConfiguredSiteNodeNames() as $siteNodeName) {
+            $siteConfiguration = $this->sitesConfiguration->getSiteConfiguration($siteNodeName);
+
+            $this->systemLogger->debug('Notifying revalidate API of site ' . $siteNodeName . ' about all documents', [
+                'url' => $siteConfiguration->revalidateUrl,
+            ]);
+
+            $this->postRevalidateRequest($siteConfiguration, []);
+        }
+    }
+
+    private function postRevalidateRequest(SiteConfiguration $siteConfiguration, array $nodeInfos): void
+    {
         try {
             $this->client->post($siteConfiguration->revalidateUrl, [
                 'headers' => [
@@ -156,30 +204,6 @@ class RevalidateNotifier
                 'exception' => $e,
                 'url' => $siteConfiguration->revalidateUrl
             ]);
-        }
-
-        foreach ($siteConfiguration->extraRevalidateSites as $siteNodeName) {
-            $siteConfiguration = $this->sitesConfiguration->getSiteConfiguration($siteNodeName);
-
-            $this->systemLogger->debug('Additionally notifying revalidate API of site ' . $siteNodeName, [
-                'url' => $siteConfiguration->revalidateUrl,
-            ]);
-
-            try {
-                $this->client->post($siteConfiguration->revalidateUrl, [
-                    'headers' => [
-                        'Authorization' => 'Bearer ' . $siteConfiguration->revalidateToken
-                    ],
-                    'json' => [
-                        'documents' => []
-                    ]
-                ]);
-            } catch (\Exception $e) {
-                $this->systemLogger->error('Error additionally notifying revalidate API', [
-                    'exception' => $e,
-                    'url' => $siteConfiguration->revalidateUrl
-                ]);
-            }
         }
     }
 
