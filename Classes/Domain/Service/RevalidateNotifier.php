@@ -11,6 +11,12 @@ use Neos\ContentRepository\Domain\Model\Workspace;
 use Neos\Flow\Mvc\Routing\Dto\ResolveResult;
 use Neos\Flow\Mvc\Routing\Dto\RouteParameters;
 use Neos\Flow\ObjectManagement\ObjectManagerInterface;
+use Neos\ContentRepository\Domain\Factory\NodeFactory;
+use Neos\ContentRepository\Domain\Model\NodeData;
+use Neos\ContentRepository\Domain\Service\ContentDimensionPresetSourceInterface;
+use Neos\Media\Domain\Model\AssetInterface;
+use Neos\Neos\Domain\Service\ContentContextFactory;
+use Neos\Neos\Domain\Strategy\AssetUsageInNodePropertiesStrategy;
 use Networkteam\Neos\Next\ContentRepository\NodesHelper;
 use Psr\Log\LoggerInterface;
 
@@ -58,6 +64,30 @@ class RevalidateNotifier
      */
     protected $removedDocumentsRoutePaths = [];
 
+    /**
+     * @Flow\Inject
+     * @var AssetUsageInNodePropertiesStrategy
+     */
+    protected $assetUsageInNodePropertiesStrategy;
+
+    /**
+     * @Flow\Inject
+     * @var ContentContextFactory
+     */
+    protected $contentContextFactory;
+
+    /**
+     * @Flow\Inject
+     * @var NodeFactory
+     */
+    protected $nodeFactory;
+
+    /**
+     * @Flow\Inject
+     * @var ContentDimensionPresetSourceInterface
+     */
+    protected $contentDimensionPresetSource;
+
     public function __construct()
     {
         $this->client = new Client();
@@ -75,6 +105,63 @@ class RevalidateNotifier
     public function nodeWasPublished(NodeInterface $node, Workspace $targetWorkspace = null): void
     {
 
+    }
+
+    /**
+     * Revalidate all live documents that use the asset (or one of its variants) in a node property.
+     *
+     * Assets are not workspace-aware, so an update (e.g. replacing the resource, which changes the public URL and
+     * removes the old resource) is immediately visible in live without a node being published.
+     */
+    public function assetWasUpdated(AssetInterface $asset): void
+    {
+        $this->systemLogger->debug('Handling assetUpdated for asset ' . $asset->getTitle());
+
+        /** @var NodeData $nodeData */
+        foreach ($this->assetUsageInNodePropertiesStrategy->getRelatedNodes($asset) as $nodeData) {
+            $workspace = $nodeData->getWorkspace();
+            if ($workspace === null || !$workspace->isPublicWorkspace()) {
+                continue;
+            }
+
+            $context = $this->contentContextFactory->create([
+                'workspaceName' => $workspace->getName(),
+                'dimensions' => $this->getDimensionsWithFallbacks($nodeData->getDimensionValues()),
+                'invisibleContentShown' => true,
+            ]);
+
+            $node = $this->nodeFactory->createFromNodeData($nodeData, $context);
+            if ($node === null) {
+                continue;
+            }
+
+            $this->addNodeToRevalidate($node);
+        }
+    }
+
+    /**
+     * Expand the dimension values of a node data to the fallback chain of the matching preset, so that parent
+     * documents in a fallback dimension can be found.
+     *
+     * @param array<string, string[]> $dimensionValues
+     * @return array<string, string[]>
+     */
+    private function getDimensionsWithFallbacks(array $dimensionValues): array
+    {
+        $presets = $this->contentDimensionPresetSource->getAllPresets();
+
+        $dimensions = [];
+        foreach ($dimensionValues as $dimensionName => $values) {
+            $dimensions[$dimensionName] = $values;
+            foreach ($presets[$dimensionName]['presets'] ?? [] as $preset) {
+                if (($preset['values'][0] ?? null) === ($values[0] ?? null)) {
+                    $dimensions[$dimensionName] = $preset['values'];
+                    break;
+                }
+            }
+        }
+
+        return $dimensions;
     }
 
     private function addNodeToRevalidate(NodeInterface $node): void

@@ -4,6 +4,7 @@ This package adds special support for Next.js to Neos CMS.
 
 * Provides preview rendering for nodes (a.k.a. out of band rendering) through the Next.js frontend
 * Send revalidation requests to Next.js for changed document nodes
+* Send revalidation requests to Next.js for documents using an asset when the asset was updated (e.g. resource replaced)
 
 > Note: Make sure to add `@networkteam/zebra` in your Next.js project.
 
