@@ -177,8 +177,15 @@ class RevalidateNotifier
 
     private function revalidateAllDocuments(): void
     {
+        $notifiedRevalidateUrls = [];
         foreach ($this->sitesConfiguration->getConfiguredSiteNodeNames() as $siteNodeName) {
             $siteConfiguration = $this->sitesConfiguration->getSiteConfiguration($siteNodeName);
+
+            // Sites without an own revalidate URI share the one of "_default", so only notify each URL once
+            if (isset($notifiedRevalidateUrls[$siteConfiguration->revalidateUrl])) {
+                continue;
+            }
+            $notifiedRevalidateUrls[$siteConfiguration->revalidateUrl] = true;
 
             $this->systemLogger->debug('Notifying revalidate API of site ' . $siteNodeName . ' about all documents', [
                 'url' => $siteConfiguration->revalidateUrl,
